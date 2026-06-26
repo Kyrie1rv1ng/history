@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>朝代更替</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{height:100vh;font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;background:#f5e6c8;color:#2c1810;overflow-x:auto}
+.screen{display:none;width:100%;min-height:100vh;flex-direction:column;align-items:center;justify-content:center}
+.screen.active{display:flex}
+h1{font-size:3rem;color:#8b2500;margin-bottom:.5rem}
+p{font-size:1.1rem;color:#555;margin-bottom:1rem;line-height:1.8}
+.btn{font-size:1.2rem;padding:1rem 3rem;border:2px solid #2c1810;border-radius:8px;cursor:pointer;background:#e8d5a8;color:#2c1810;margin-top:1rem}
+.btn:hover{background:#2c1810;color:#f5e6c8}
+.btn:active{transform:scale(.97)}
+#title-screen h1{font-family:"STKaiti","KaiTi",serif;font-size:4rem;color:#8b2500}
+.seal{width:80px;height:80px;border:3px solid #8b2500;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:2rem;color:#8b2500;font-family:"STKaiti",serif;transform:rotate(-5deg);margin-bottom:1.5rem}
+</style>
+</head>
+<body>
+<div id="title-screen" class="screen active">
+  <div class="seal">史</div>
+  <h1>朝代更替</h1>
+  <p>五千年记忆之旅</p>
+  <p style="max-width:400px;font-size:1rem">将中国历史上的朝代按时间顺序排列<br>四种玩法交替出现助你牢记</p>
+  <button class="btn" id="startBtn">开始游戏</button>
+</div>
+<div id="game-screen" class="screen"></div>
+<div id="result-screen" class="screen"></div>
+<div id="victory-screen" class="screen"></div>
+<script>
+var D=[
+  {n:"远古时代(三皇五帝)"},{n:"夏"},{n:"商"},{n:"西周"},{n:"东周(春秋战国)"},
+  {n:"秦"},{n:"西汉"},{n:"新朝"},{n:"东汉"},{n:"三国"},{n:"西晋"},{n:"东晋"},{n:"南北朝"},
+  {n:"隋"},{n:"唐"},{n:"五代十国"},{n:"北宋"},{n:"南宋"},{n:"元"},{n:"明"},
+  {n:"中华民国"},{n:"中华人民共和国"}
+];
+var N=D.length;
+var levels=[
+  {mode:"drag",label:"第一关·先秦奠基",hint:"把以下7个朝代按时间顺序排列。",indices:[0,1,2,3,4,5,6]},
+  {mode:"quiz",label:"第二关·两汉风云",hint:"根据前后朝代，选出中间缺失的那个。",pairs:[[5,6,7],[6,7,8],[8,9,10],[9,10,11]],distractors:4},
+  {mode:"drag",label:"第三关·魏晋隋唐",hint:"把以下7个朝代按时间顺序排列。",indices:[10,11,12,13,14,15,16]},
+  {mode:"pair",label:"第四关·名物配对",hint:"左列朝代，右列特征，一一配对。",pairs:[{d:2,desc:"青铜器·甲骨文"},{d:5,desc:"书同文车同轨"},{d:14,desc:"贞观之治开元盛世"},{d:16,desc:"汴京繁华清明上河图"},{d:18,desc:"大都·行省制度"},{d:19,desc:"紫禁城·郑和下西洋"}]},
+  {mode:"quiz",label:"第五关·融会贯通",hint:"根据线索选出正确的朝代。",pairs:[[0,1,2],[3,4,5],[6,7,8],[13,14,15],[16,17,18],[17,18,19],[19,20,21]],distractors:4},
+  {mode:"speed",label:"第六关·争分夺秒",hint:"60秒内按正确顺序排列全部22个朝代！",indices:function(){var a=[];for(var i=0;i<N;i++)a.push(i);return a;}}
+];
+var G={lv:0,score:0,timer:null,timeLeft:0};
+function shuffle(a){var r=a.slice();for(var i=r.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=r[i];r[i]=r[j];r[j]=t;}return r;}
+function pick(arr,n){return shuffle(arr).slice(0,n);}
+
+/* ========== 音效 ========== */
+function playTone(f,t,dur,dl){
+  var c=new(window.AudioContext||window.webkitAudioContext)();
+  var st=c.currentTime+(dl||0);
+  var o=c.createOscillator(),g=c.createGain();
+  o.type=t;o.frequency.value=f;
+  g.gain.setValueAtTime(.2,st);
+  g.gain.exponentialRampToValueAtTime(.001,st+dur);
+  o.connect(g);g.connect(c.destination);
+  o.start(st);o.stop(st+dur);
+}
+function okSound(){playTone(880,"sine",.3);setTimeout(function(){playTone(1320,"sine",.3);},120)}
+function badSound(){playTone(180,"sawtooth",.3)}
+function clickSound(){playTone(600,"sine",.06)}
+function levelUpSound(){[523,659,784,1047].forEach(function(f,i){setTimeout(function(){playTone(f,"sine",.25);},i*120)})}
+function winSound(){[523,659,784,1047,784,1047,1319].forEach(function(f,i){setTimeout(function(){playTone(f,"triangle",.35);},i*150)})}
+
+/* ========== 页面切换 ========== */
+function showScreen(id){
+  ["title-screen","game-screen","result-screen","victory-screen"].forEach(function(s){
+    document.getElementById(s).classList.toggle("active",s===id);
+  });
+}
+
+/* ========== 开始 ========== */
+document.getElementById("startBtn").addEventListener("click",function(){
+  clickSound();
+  G.lv=0;G.score=0;
+  showScreen("game-screen");
+  loadLevel(0);
+});
+
+function loadLevel(idx){
+  G.lv=idx;
+  var L=levels[idx];
+  var body=document.getElementById("game-screen");
+  body.innerHTML="";
+
+  var topbar=document.createElement("div");
+  topbar.style.cssText="display:flex;justify-content:space-between;align-items:center;padding:.8rem 1.5rem;background:#e8d5a8;border-bottom:1px solid #ccc;width:100%";
+  topbar.innerHTML="<span style='font-size:1.2rem;color:#8b2500;font-family:STKaiti,serif'>"+L.label+"</span><span style='color:#b8860b;font-size:.9rem'>得分: <span id='scoreVal'>"+G.score+"</span></span>";
+  body.appendChild(topbar);
+
+  function updateScore(){
+    var el=document.getElementById("scoreVal");
+    if(el)el.textContent=G.score;
+  }
+
+  var intro=document.createElement("div");
+  intro.style.cssText="text-align:center;padding:2rem;max-width:500px";
+  intro.innerHTML="<h2 style='font-family:STKaiti,serif;color:#2d5a3d;margin-bottom:1rem'>"+getModeName(L.mode)+"</h2><p>"+L.hint+"</p><button class='btn' id='modeStartBtn'>开始</button>";
+  body.appendChild(intro);
+  document.getElementById("modeStartBtn").addEventListener("click",function(){
+    clickSound();
+    intro.style.display="none";
+    if(L.mode==="drag")startDrag(body,L,updateScore);
+    else if(L.mode==="quiz")startQuiz(body,L,updateScore);
+    else if(L.mode==="pair")startPair(body,L,updateScore);
+    else if(L.mode==="speed")startSpeed(body,L,updateScore);
+  });
+}
+function getModeName(m){return{drag:"拖拽排序",quiz:"填空选择",pair:"配对游戏",speed:"竞速模式"}[m]||"";}
+
+/* ========== 过关/失败 ========== */
+function afterLevel(passed){
+  if(passed){
+    levelUpSound();
+    if(G.lv>=levels.length-1){showVictory();return;}
+    var card=document.createElement("div");
+    card.style.cssText="text-align:center;padding:2rem;max-width:500px";
+    card.innerHTML="<h2 style='color:#2d5a3d;font-size:2rem;font-family:STKaiti,serif'>过关！</h2><p>已完成「"+levels[G.lv].label+"」</p><p>累计得分: <strong>"+G.score+"</strong></p><button class='btn' id='nextBtn'>下一关</button>";
+    document.getElementById("game-screen").appendChild(card);
+    document.getElementById("nextBtn").addEventListener("click",function(){clickSound();loadLevel(G.lv+1);});
+  }else{
+    badSound();
+    var card=document.createElement("div");
+    card.style.cssText="text-align:center;padding:2rem;max-width:500px";
+    card.innerHTML="<h2 style='color:#8b2500;font-size:2rem;font-family:STKaiti,serif'>未通过</h2><p>再试一次吧！</p><button class='btn' id='retryBtn'>重试</button>";
+    document.getElementById("game-screen").appendChild(card);
+    document.getElementById("retryBtn").addEventListener("click",function(){clickSound();loadLevel(G.lv);});
+  }
+}
+function showVictory(){
+  showScreen("victory-screen");
+  winSound();
+  var vc=document.getElementById("victory-screen");
+  var lt=String.fromCharCode(60);var gt=String.fromCharCode(62);
+  var tlHtml="";
+  for(var i=0;i<D.length;i++){tlHtml+=lt+"span style='padding:.2rem .5rem;border:1px solid #b8860b;border-radius:4px;color:#b8860b;font-size:.85rem'"+gt+D[i].n+lt+"/span"+gt;}
+  var mantra=lt+"p style='font-size:1rem;color:#555;margin:1rem 0;line-height:2;padding:1rem;background:rgba(184,134,11,.06);border-radius:8px;border:1px solid rgba(184,134,11,.2)'"+gt+lt+"strong style='color:#8b2500;font-size:1.1rem'"+gt+"朝代口诀："+lt+"/strong>"+lt+"br"+gt+lt+"br"+gt+"远古夏商周秦汉，三国两晋南北朝。"+lt+"br"+gt+lt+"br"+gt+"隋唐五代传两宋，元明清后新中国。"+lt+"/p"+gt;
+  vc.innerHTML=lt+"div style='text-align:center'"+gt+lt+"h1 style='font-family:STKaiti,serif;color:#b8860b;font-size:3rem'"+gt+"大功告成"+lt+"/h1"+gt+lt+"p"+gt+"你已牢记中国五千年朝代更替！"+lt+"/p"+gt+lt+"p"+gt+"最终得分: "+lt+"strong"+gt+G.score+lt+"/strong"+gt+lt+"/p"+gt+mantra+lt+"div style='display:flex;flex-wrap:wrap;gap:.3rem;justify-content:center;margin:1.5rem 0'"+gt+tlHtml+lt+"/div"+gt+lt+"button class='btn' id='restartBtn'"+gt+"重新开始"+lt+"/button"+gt+lt+"/div"+gt;
+  document.getElementById("restartBtn").addEventListener("click",function(){location.reload();});
+}
+
+/* ========== 模式一：拖拽排序 ========== */
+function startDrag(body,L,updateScore){
+  var indices=L.indices;
+  var shuffled=shuffle(indices);
+  var checked=false;
+  var container=document.createElement("div");
+  container.style.cssText="max-width:600px;width:100%;padding:1rem";
+
+  // 提示按钮
+  var hintBtn=document.createElement("button");
+  hintBtn.style.cssText="padding:.5rem 1.5rem;font-size:.9rem;margin-bottom:1rem;background:#e8d5a8;border:2px solid #b8860b;color:#b8860b;cursor:pointer;border-radius:6px";
+  hintBtn.textContent="提示 (-30分)";
+  hintBtn.addEventListener("click",function(){
+    clickSound();
+    var emptySlots=[];
+    slotsDiv.querySelectorAll("[data-slot-idx]").forEach(function(drop){
+      if(drop.textContent==="?")emptySlots.push(parseInt(drop.dataset.slotIdx));
+    });
+    if(emptySlots.length>0){
+      var si=emptySlots[Math.floor(Math.random()*emptySlots.length)];
+      var drop=slotsDiv.querySelector("[data-slot-idx='"+si+"']");
+      drop.textContent=D[si].n;
+      drop.style.borderColor="#b8860b";
+      drop.style.borderStyle="solid";
+      drop.style.background="rgba(184,134,11,.08)";
+      G.score=Math.max(0,G.score-30);
+      updateScore();
+    }
+  });
+  container.appendChild(hintBtn);
+
+  var slotsDiv=document.createElement("div");
+  slotsDiv.style.cssText="display:flex;flex-direction:column;gap:.4rem;margin-bottom:1.5rem";
+  var placed={};
+  var placedCount=0;
+
+  indices.forEach(function(_,si){
+    var row=document.createElement("div");
+    row.style.cssText="display:flex;align-items:center;gap:.5rem";
+    var num=document.createElement("span");
+    num.style.cssText="font-size:.8rem;color:#999;min-width:1.5rem;text-align:right";
+    num.textContent=si+1;
+    row.appendChild(num);
+    var drop=document.createElement("div");
+    drop.style.cssText="flex:1;min-height:44px;padding:.5rem;border:2px dashed #ccc;border-radius:6px;background:#faf8f0;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:1rem;white-space:pre-line";
+    drop.dataset.slotIdx=indices[si];
+    drop.textContent="?";
+    row.appendChild(drop);
+    slotsDiv.appendChild(row);
+  });
+
+  var piecesDiv=document.createElement("div");
+  piecesDiv.style.cssText="display:flex;flex-wrap:wrap;gap:.4rem;justify-content:center;padding:.8rem;background:#f0e8d0;border-radius:8px";
+  var selDi=null;
+
+  shuffled.forEach(function(di){
+    var p=document.createElement("div");
+    p.style.cssText="padding:.4rem .8rem;border:2px solid #2c1810;border-radius:6px;background:#f5e6c8;cursor:pointer;font-size:.95rem;transition:all .2s";
+    p.textContent=D[di].n;
+    p.dataset.di=di;
+    // 修复：每次点击先清除所有块的选中样式
+    p.addEventListener("click",function(){
+      if(p.classList.contains("used"))return;
+      clickSound();
+      // 清除所有已选中块的样式
+      piecesDiv.querySelectorAll("[data-di]").forEach(function(x){
+        if(!x.classList.contains("used")){
+          x.classList.remove("sel");
+          x.style.background="#f5e6c8";
+          x.style.color="#2c1810";
+        }
+      });      // 只选中当前块
+      p.classList.add("sel");
+      p.style.background="#8b2500";
+      p.style.color="#f5e6c8";
+      selDi=di;
+    });
+    piecesDiv.appendChild(p);
+  });
+
+  slotsDiv.querySelectorAll("[data-slot-idx]").forEach(function(drop){
+    drop.addEventListener("click",function(){
+      if(selDi===null)return;
+      var si=parseInt(drop.dataset.slotIdx);
+      // 如果该槽已有，先退回
+      if(placed[si]!==undefined){
+        var oldDi=placed[si];
+        delete placed[si];placedCount--;
+        drop.textContent="?";
+        drop.style.borderColor="#ccc";
+        drop.style.borderStyle="dashed";
+        drop.style.background="#faf8f0";
+        var pe=piecesDiv.querySelector("[data-di='"+oldDi+"']");
+        if(pe){pe.classList.remove("used");pe.style.background="#f5e6c8";pe.style.color="#2c1810";}
+      }
+      // 放置
+      placed[si]=selDi;placedCount++;
+      drop.textContent=D[selDi].n;
+      drop.style.borderColor="#8b2500";
+      drop.style.borderStyle="solid";
+      var pe=piecesDiv.querySelector("[data-di='"+selDi+"']");
+      if(pe){pe.classList.add("used");pe.classList.remove("sel");pe.style.background="#ddd";pe.style.color="#999";}
+      selDi=null;
+      clickSound();
+      if(placedCount>=indices.length&&!checked)checkDrag(indices,placed,slotsDiv,piecesDiv);
+    });
+  });
+
+  // 已放置的块可以点击撤回
+  piecesDiv.querySelectorAll("[data-di]").forEach(function(p){
+    p.addEventListener("click",function(){
+      if(!p.classList.contains("used"))return;
+      var di=parseInt(p.dataset.di);
+      var foundSlot=null;
+      for(var sk in placed){if(placed[sk]===di){foundSlot=sk;break;}}
+      if(foundSlot===null)return;
+      var si=parseInt(foundSlot);
+      clickSound();
+      var drop=slotsDiv.querySelector("[data-slot-idx='"+si+"']");
+      drop.textContent="?";
+      drop.style.borderColor="#ccc";
+      drop.style.borderStyle="dashed";
+      drop.style.background="#faf8f0";
+      delete placed[si];placedCount--;
+      p.classList.remove("used");
+      p.style.background="#f5e6c8";
+      p.style.color="#2c1810";
+      if(selDi!==null){
+        var selPiece=piecesDiv.querySelector("[data-di='"+selDi+"']");
+        if(selPiece){selPiece.classList.remove("sel");selPiece.style.background="#f5e6c8";selPiece.style.color="#2c1810";}
+        selDi=null;
+      }
+    });
+  });
+  container.appendChild(slotsDiv);
+  container.appendChild(piecesDiv);
+  body.appendChild(container);
+}
+
+function checkDrag(indices,placed,slotsDiv,piecesDiv){
+  var allOk=true;
+  var wrongSlots=[];
+  var wrongPlaced={};
+  slotsDiv.querySelectorAll("[data-slot-idx]").forEach(function(drop){
+    var si=parseInt(drop.dataset.slotIdx);
+    var di=placed[si];
+    if(di===si){
+      drop.style.borderColor="#2d5a3d";
+      drop.style.background="rgba(45,90,61,.1)";
+      drop.style.borderStyle="solid";
+    }else{
+      drop.style.borderColor="#8b2500";
+      drop.style.background="rgba(139,37,0,.1)";
+      drop.style.borderStyle="solid";
+      allOk=false;
+      wrongSlots.push(si);
+      wrongPlaced[si]=di;
+    }
+  });
+  if(allOk){
+    checked=true;
+    G.score+=150;
+    okSound();
+    setTimeout(function(){afterLevel(true);},800);
+  }else{
+    badSound();
+    setTimeout(function(){
+      // 只重置错误的位置，保留正确的
+      wrongSlots.forEach(function(si){
+        var drop=slotsDiv.querySelector("[data-slot-idx='"+si+"']");
+        if(drop){
+          drop.textContent="?";
+          drop.style.borderColor="#ccc";
+          drop.style.borderStyle="dashed";
+          drop.style.background="#faf8f0";
+        }
+        var oldDi=wrongPlaced[si];
+        var pe=piecesDiv.querySelector("[data-di='"+oldDi+"']");
+        if(pe){
+          pe.classList.remove("used");
+          pe.style.background="#f5e6c8";
+          pe.style.color="#2c1810";
+        }
+        delete placed[si];
+      });
+    },1200);
+  }
+}
+
+/* ========== 模式二：填空选择 ========== */
+function startQuiz(body,L,updateScore){
+  var quizBody=document.createElement("div");
+  quizBody.style.cssText="max-width:500px;width:100%;text-align:center;padding:1rem";
+  body.appendChild(quizBody);
+  showQuizQuestion(L,quizBody,updateScore);
+}
+function showQuizQuestion(L,container,updateScore){
+  var pairIdx=Math.floor(Math.random()*L.pairs.length);
+  var pair=L.pairs[pairIdx];
+  var prevDi=pair[0],targetDi=pair[1],nextDi=pair[2];
+  container.innerHTML="";
+  var ctx=document.createElement("div");ctx.style.cssText="margin-bottom:2rem";
+  ctx.innerHTML="<p style='font-size:1.2rem;color:#2d5a3d;font-weight:bold'>"+D[prevDi].n+"</p><p style='font-size:1.5rem;color:#b8860b'>↓</p><p style='font-size:1.5rem;color:#8b2500;font-family:STKaiti,serif;margin:.5rem 0'>?</p><p style='font-size:1.5rem;color:#b8860b'>↓</p><p style='font-size:1.2rem;color:#2d5a3d;font-weight:bold'>"+D[nextDi].n+"</p>";
+  container.appendChild(ctx);
+  var optsDiv=document.createElement("div");optsDiv.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:.75rem";
+  var others=D.map(function(_,i){return i;}).filter(function(i){return i!==targetDi&&i!==prevDi&&i!==nextDi;});
+  var opts=[targetDi].concat(pick(others,L.distractors-1));
+  opts.forEach(function(di){
+    var btn=document.createElement("div");
+    btn.style.cssText="padding:1rem;border:2px solid #2c1810;border-radius:8px;background:#f5e6c8;cursor:pointer;font-size:1.1rem;transition:all .2s";
+    btn.textContent=D[di].n;
+    btn.addEventListener("click",function(){
+      if(btn.classList.contains("disabled"))return;
+      clickSound();
+      if(di===targetDi){
+        btn.style.borderColor="#2d5a3d";btn.style.background="rgba(45,90,61,.1)";
+        G.score+=150;okSound();
+        setTimeout(function(){afterLevel(true);},800);
+      }else{
+        btn.style.borderColor="#8b2500";btn.style.background="rgba(139,37,0,.1)";badSound();
+        optsDiv.querySelectorAll("div").forEach(function(o){o.style.pointerEvents="none";});
+        optsDiv.querySelectorAll("div").forEach(function(o){if(o.textContent===D[targetDi].n){o.style.borderColor="#2d5a3d";o.style.background="rgba(45,90,61,.1)"}});
+        // 提示：显示正确答案
+        setTimeout(function(){showQuizQuestion(L,container,updateScore);},1500);
+      }
+    });
+    optsDiv.appendChild(btn);
+  });
+  container.appendChild(optsDiv);
+}
+
+/* ========== 模式三：配对 ========== */
+function startPair(body,L,updateScore){
+  var container=document.createElement("div");container.style.cssText="max-width:700px;width:100%;padding:1rem;position:relative";
+  // SVG覆盖层用于画连线
+  var svgOverlay=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svgOverlay.style.cssText="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:1";
+  container.appendChild(svgOverlay);
+  var cols=document.createElement("div");cols.style.cssText="display:flex;gap:2rem;justify-content:center;position:relative;z-index:2";
+  var leftCol=document.createElement("div");leftCol.style.cssText="display:flex;flex-direction:column;gap:.4rem";
+  leftCol.innerHTML="<h4 style='text-align:center;color:#b8860b;font-family:STKaiti,serif'>朝代</h4>";
+  var rightCol=document.createElement("div");rightCol.style.cssText="display:flex;flex-direction:column;gap:.4rem";
+  rightCol.innerHTML="<h4 style='text-align:center;color:#b8860b;font-family:STKaiti,serif'>特征</h4>";
+  var pairData=L.pairs;
+  var selLeft=null,selRight=null,matched=0;
+  pairData.forEach(function(p){
+    var el=document.createElement("div");el.style.cssText="padding:.6rem;border:2px solid #2c1810;border-radius:6px;background:#f5e6c8;cursor:pointer;text-align:center;font-size:.95rem;transition:all .2s";
+    el.textContent=D[p.d].n;el.dataset.di=p.d;
+    el.addEventListener("click",function(){
+      clickSound();leftCol.querySelectorAll(".sel").forEach(function(x){x.classList.remove("sel");x.style.background="#f5e6c8";x.style.color="#2c1810"});
+      el.classList.add("sel");el.style.background="#8b2500";el.style.color="#f5e6c8";
+      selLeft=parseInt(el.dataset.di);
+    });
+    leftCol.appendChild(el);
+  });
+  var rightItems=shuffle(pairData.map(function(p,i){return{desc:p.desc,idx:i};}));
+  rightItems.forEach(function(p){
+    var el=document.createElement("div");el.style.cssText="padding:.6rem;border:2px solid #2c1810;border-radius:6px;background:#f5e6c8;cursor:pointer;text-align:center;font-size:.95rem;transition:all .2s";
+    el.textContent=p.desc;el.dataset.idx=p.idx;
+    el.addEventListener("click",function(){
+      if(el.classList.contains("matched"))return;clickSound();
+      rightCol.querySelectorAll(".sel").forEach(function(x){x.classList.remove("sel");x.style.background="#f5e6c8";x.style.color="#2c1810"});
+      el.classList.add("sel");el.style.background="#8b2500";el.style.color="#f5e6c8";
+      selRight=parseInt(el.dataset.idx);
+      if(selLeft!==null){
+        var pd=pairData[selRight];
+        if(pd.d===selLeft){
+          okSound();el.classList.remove("sel");el.classList.add("matched");el.style.borderColor="#2d5a3d";el.style.background="rgba(45,90,61,.1)";
+          leftCol.querySelectorAll(".sel").forEach(function(x){x.classList.remove("sel");x.classList.add("matched");x.style.borderColor="#2d5a3d";x.style.background="rgba(45,90,61,.1)"});
+          // 画连线
+          setTimeout(function(){drawPairLine(leftCol,rightCol,svgOverlay,pd.d,p.desc);},50);
+          matched++;selLeft=null;selRight=null;
+          if(matched>=pairData.length){G.score+=200;levelUpSound();setTimeout(function(){afterLevel(true);},800);}
+        }else{
+          badSound();
+          el.style.background="rgba(139,37,0,.1)";
+          leftCol.querySelectorAll(".sel").forEach(function(x){x.style.background="rgba(139,37,0,.1)"});
+          setTimeout(function(){
+            rightCol.querySelectorAll("[style*='rgba(139,37,0,.1)']").forEach(function(x){x.style.background="#f5e6c8"});
+            leftCol.querySelectorAll("[style*='rgba(139,37,0,.1)']").forEach(function(x){x.style.background="#f5e6c8"});
+            selLeft=null;selRight=null;
+          },600);
+        }
+      }
+    });
+    rightCol.appendChild(el);
+  });
+  cols.appendChild(leftCol);cols.appendChild(rightCol);container.appendChild(cols);body.appendChild(container);
+
+  function drawPairLine(leftCol,rightCol,svg,leftDi,rightDesc){
+    var leftEl=null,rightEl=null;
+    leftCol.querySelectorAll(".pair-item").forEach(function(el){if(el.textContent===D[leftDi].n.replace(/\\n/g," "))leftEl=el;});
+    rightCol.querySelectorAll(".pair-item").forEach(function(el){if(el.textContent===rightDesc)rightEl=el;});
+    if(!leftEl||!rightEl)return;
+    var leftRect=leftEl.getBoundingClientRect();
+    var rightRect=rightEl.getBoundingClientRect();
+    var containerRect=container.getBoundingClientRect();
+    var x1=leftRect.right-containerRect.left;
+    var y1=leftRect.top+leftRect.height/2-containerRect.top;
+    var x2=rightRect.left-containerRect.left;
+    var y2=rightRect.top+rightRect.height/2-containerRect.top;
+    var line=document.createElementNS("http://www.w3.org/2000/svg","line");
+    line.setAttribute("x1",x1);line.setAttribute("y1",y1);
+    line.setAttribute("x2",x2);line.setAttribute("y2",y2);
+    line.setAttribute("stroke","#2d5a3d");line.setAttribute("stroke-width","2");line.setAttribute("stroke-dasharray","6,3");
+    line.setAttribute("opacity","0.7");
+    svg.appendChild(line);
+  }
+}
+
+/* ========== 模式四：竞速 ========== */
+function startSpeed(body,L,updateScore){
+  var container=document.createElement("div");container.style.cssText="max-width:600px;width:100%;text-align:center;padding:1rem";
+  var indices=L.indices();
+  var shuffled=shuffle(indices);
+  var used=new Set();var order=[];
+  var timerDiv=document.createElement("div");timerDiv.style.cssText="font-size:2.5rem;font-family:STKaiti,serif;color:#8b2500;margin-bottom:.5rem";
+  timerDiv.textContent="60";container.appendChild(timerDiv);
+  var progWrap=document.createElement("div");progWrap.style.cssText="height:6px;background:#e8d5a8;border-radius:3px;margin-bottom:1rem;overflow:hidden";
+  var progFill=document.createElement("div");progFill.style.cssText="height:100%;background:#2d5a3d;transition:width .3s";progFill.style.width="100%";
+  progWrap.appendChild(progFill);container.appendChild(progWrap);
+  var piecesDiv=document.createElement("div");piecesDiv.style.cssText="display:flex;flex-wrap:wrap;gap:.4rem;justify-content:center;margin-bottom:1rem;min-height:60px";
+  shuffled.forEach(function(di){
+    var p=document.createElement("div");p.style.cssText="padding:.4rem .8rem;border:2px solid #2c1810;border-radius:6px;background:#f5e6c8;cursor:pointer;font-size:.95rem;transition:all .2s";
+    p.textContent=D[di].n;p.dataset.di=di;
+    p.addEventListener("click",function(){
+      if(p.classList.contains("used"))return;clickSound();
+      p.classList.add("used");p.style.opacity=".4";p.style.textDecoration="line-through";
+      used.add(di);order.push(di);renderOrder();
+    });
+    piecesDiv.appendChild(p);
+  });
+  container.appendChild(piecesDiv);
+  var orderDiv=document.createElement("div");orderDiv.style.cssText="display:flex;flex-wrap:wrap;gap:.3rem;justify-content:center;min-height:40px;padding:.8rem;background:#faf8f0;border-radius:8px;border:1px solid #ddd;margin-bottom:1rem";
+  container.appendChild(orderDiv);
+  function renderOrder(){orderDiv.innerHTML="";order.forEach(function(di,i){var s=document.createElement("span");s.style.cssText="padding:.3rem .6rem;background:#e8d5a8;border:1px solid #2c1810;border-radius:4px;cursor:pointer;font-size:.9rem";s.textContent=D[di].n;s.addEventListener("click",function(){clickSound();var removed=order.splice(i,1)[0];used.delete(removed);piecesDiv.querySelector("[data-di='"+removed+"']").classList.remove("used");piecesDiv.querySelector("[data-di='"+removed+"']").style.opacity="1";piecesDiv.querySelector("[data-di='"+removed+"']").style.textDecoration="none";renderOrder();});orderDiv.appendChild(s)})}
+  var subBtn=document.createElement("button");subBtn.className="btn";subBtn.textContent="提交答案";subBtn.style.marginTop="1rem";
+  subBtn.addEventListener("click",function(){clearInterval(G.timer);checkSpeed(order,indices,container);});
+  container.appendChild(subBtn);
+  body.appendChild(container);
+  G.timer=setInterval(function(){
+    G.timeLeft--;timerDiv.textContent=G.timeLeft;progFill.style.width=(G.timeLeft/60*100)+"%";
+    if(G.timeLeft<=0){clearInterval(G.timer);checkSpeed(order,indices,container);}
+  },1000);G.timeLeft=60;
+}
+function checkSpeed(order,indices,container){
+  var correct=0;for(var i=0;i<order.length&&i<indices.length;i++){if(order[i]===indices[i])correct++}
+  var total=indices.length;var pct=Math.round(correct/total*100);
+  G.score+=correct*10;
+  container.innerHTML="<div style='text-align:center;padding:2rem'><h2 style='font-family:STKaiti,serif;color:"+((pct>=80)?"#2d5a3d":"#8b2500")+";font-size:2rem'>时间到！</h2><p>正确率: <strong style='font-size:1.5rem'>"+correct+"/"+total+" ("+pct+"%)</strong></p><p>本轮得分: <strong>"+correct*10+"</strong></p></div>";
+  if(pct>=80)okSound();else badSound();
+  setTimeout(function(){afterLevel(pct>=50);},1500);
+}
+</script>
+</body>
+</html>
